@@ -1,0 +1,61 @@
+name: macOS 27 VNC via Tailscale
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Durée de la session (en minutes, max 350)'
+        required: true
+        default: '60'
+
+jobs:
+  macos-vnc:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Connecter le runner à Tailscale
+        uses: tailscale/github-action@v4
+        env:
+          GOWORK: 'off'
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Activer VNC (Partage d'écran) et SSH
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
+        run: |
+          # Définir le mot de passe du compte runner
+          sudo dscl . -passwd /Users/runner "$VNC_PASSWORD"
+
+          # Activer Remote Management + mode VNC classique (port 5900)
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -allowAccessFor -allUsers -privs -all
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -clientopts -setvnclegacy -vnclegacy yes
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -clientopts -setvncpw -vncpw "$VNC_PASSWORD"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -restart -agent -console
+
+          # Forcer le chargement du service Screen Sharing
+          sudo defaults write /var/db/launchd.db/com.apple.launchd/overrides.plist com.apple.screensharing -dict Disabled -bool false
+          sudo launchctl enable system/com.apple.screensharing || true
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
+
+          # Activer SSH en secours (port 22)
+          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
+
+      - name: Afficher l'IP Tailscale et garder la session active
+        run: |
+          sw_vers
+          TS_IP=$(tailscale ip -4 2>/dev/null || echo "Vérifie l'IP 100.x.x.x dans ta console Tailscale")
+          echo "=========================================="
+          echo "Adresse VNC : ${TS_IP}:5900"
+          echo "Utilisateur : runner"
+          echo "SSH secours : ssh runner@${TS_IP}"
+          echo "=========================================="
+
+          MINUTES="${{ github.event.inputs.duration_minutes }}"
+          echo "Session ouverte pour ${MINUTES} minutes (clique sur Cancel workflow pour arrêter avant)."
+          sleep $((MINUTES * 60))
