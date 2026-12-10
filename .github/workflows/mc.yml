@@ -19,7 +19,7 @@ jobs:
         env:
           GOWORK: 'off'
         with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
 
       - name: Activer VNC (Partage d'écran) et SSH
         env:
