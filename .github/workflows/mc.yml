@@ -25,8 +25,22 @@ jobs:
         env:
           VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
         run: |
-          # Définir le mot de passe du compte runner
-          sudo dscl . -passwd /Users/runner "$VNC_PASSWORD"
+          if [ -z "$VNC_PASSWORD" ]; then
+            echo "Erreur : le secret VNC_PASSWORD est vide ou absent."
+            exit 1
+          fi
+
+          # Créer un compte admin dédié sans SecureToken (évite eDSAuthFailed sur runner)
+          NEXT_UID=$(($(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1) + 1))
+          sudo dscl . -create /Users/vncuser
+          sudo dscl . -create /Users/vncuser UserShell /bin/zsh
+          sudo dscl . -create /Users/vncuser RealName "VNC User"
+          sudo dscl . -create /Users/vncuser UniqueID "$NEXT_UID"
+          sudo dscl . -create /Users/vncuser PrimaryGroupID 20
+          sudo dscl . -create /Users/vncuser NFSHomeDirectory /Users/vncuser
+          sudo dscl . -passwd /Users/vncuser "$VNC_PASSWORD"
+          sudo dscl . -append /Groups/admin GroupMembership vncuser
+          sudo createhomedir -c -u vncuser > /dev/null 2>&1 || true
 
           # Activer Remote Management + mode VNC classique (port 5900)
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
@@ -52,8 +66,8 @@ jobs:
           TS_IP=$(tailscale ip -4 2>/dev/null || echo "Vérifie l'IP 100.x.x.x dans ta console Tailscale")
           echo "=========================================="
           echo "Adresse VNC : ${TS_IP}:5900"
-          echo "Utilisateur : runner"
-          echo "SSH secours : ssh runner@${TS_IP}"
+          echo "Utilisateur : vncuser"
+          echo "SSH secours : ssh vncuser@${TS_IP}"
           echo "=========================================="
 
           MINUTES="${{ github.event.inputs.duration_minutes }}"
