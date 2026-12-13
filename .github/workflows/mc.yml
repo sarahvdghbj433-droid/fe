@@ -21,7 +21,7 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
 
-      - name: Activer VNC (Partage d'écran) et SSH
+      - name: Activer VNC (Partage d'écran), SSH et ouvrir le pare-feu
         env:
           VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
         run: |
@@ -30,7 +30,7 @@ jobs:
             exit 1
           fi
 
-          # Créer un compte admin dédié sans SecureToken (évite eDSAuthFailed sur runner)
+          # Créer un compte admin dédié
           NEXT_UID=$(($(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1) + 1))
           sudo dscl . -create /Users/vncuser
           sudo dscl . -create /Users/vncuser UserShell /bin/zsh
@@ -42,7 +42,11 @@ jobs:
           sudo dscl . -append /Groups/admin GroupMembership vncuser
           sudo createhomedir -c -u vncuser > /dev/null 2>&1 || true
 
-          # Activer Remote Management + mode VNC classique (port 5900)
+          # Désactiver le pare-feu macOS et le mode furtif (évite les timeouts 10060)
+          sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off || true
+          sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setstealthmode off || true
+
+          # Configurer Remote Management + VNC classique (port 5900)
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -configure -allowAccessFor -allUsers -privs -all
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
@@ -52,17 +56,25 @@ jobs:
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -restart -agent -console
 
-          # Forcer le chargement du service Screen Sharing
-          sudo defaults write /var/db/launchd.db/com.apple.launchd/overrides.plist com.apple.screensharing -dict Disabled -bool false
+          # Démarrer Screen Sharing avec la syntaxe launchctl moderne (remplace launchctl load)
           sudo launchctl enable system/com.apple.screensharing || true
-          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
+          sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+          sudo launchctl kickstart -k system/com.apple.screensharing || true
 
-          # Activer SSH en secours (port 22)
-          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
+          # Démarrer SSH avec la syntaxe moderne
+          sudo launchctl enable system/com.openssh.sshd || true
+          sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || true
+          sudo launchctl kickstart -k system/com.openssh.sshd || true
 
-      - name: Afficher l'IP Tailscale et garder la session active
+      - name: Vérifier les ports, afficher l'IP Tailscale et garder la session active
         run: |
           sw_vers
+          echo "--- État Tailscale ---"
+          tailscale status || true
+          echo "--- Ports en écoute (5900 = VNC, 22 = SSH) ---"
+          sudo lsof -nP -iTCP:5900 -sTCP:LISTEN || echo "ATTENTION : le port 5900 n'écoute pas"
+          sudo lsof -nP -iTCP:22 -sTCP:LISTEN || echo "ATTENTION : le port 22 n'écoute pas"
+
           TS_IP=$(tailscale ip -4 2>/dev/null || echo "Vérifie l'IP 100.x.x.x dans ta console Tailscale")
           echo "=========================================="
           echo "Adresse VNC : ${TS_IP}:5900"
