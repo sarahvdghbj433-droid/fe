@@ -5,7 +5,7 @@ on:
 
 jobs:
   secure-vnc:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 360
 
     steps:
