@@ -1,22 +1,20 @@
-name: macOS VNC (Intel)
+name: macOS 26 VNC (Apple Silicon)
 
 on:
   workflow_dispatch:
 
 jobs:
   secure-vnc:
-    # Si GitHub indique que le label n'existe pas, passer sur macos-15-intel (Intel)
-    runs-on: macos-26-intel
-    # Limite max des runners hébergés GitHub : 360 min (6h)
+    runs-on: macos-26
     timeout-minutes: 360
 
     steps:
-      - name: Verify Intel Architecture (x86_64)
+      - name: Verify Apple Silicon Architecture (arm64)
         run: |
           echo "Architecture: $(uname -m)"
           sw_vers
-          if [ "$(uname -m)" != "x86_64" ]; then
-            echo "::error::Ce runner tourne sur $(uname -m) et non sur Intel (x86_64)."
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "::error::Ce runner tourne sur $(uname -m) et non sur Apple Silicon (arm64)."
             exit 1
           fi
 
@@ -30,7 +28,7 @@ jobs:
           # Définir un mot de passe sur le compte runner (session graphique active)
           sudo dscl . -passwd /Users/runner "$VNC_PASS"
 
-          # Créer aussi un utilisateur administrateur dédié
+          # Créer un utilisateur administrateur dédié
           sudo sysadminctl -addUser "$VNC_USER" -fullName "Remote User" -password "$VNC_PASS" -admin || true
 
           # Activer Apple Remote Desktop / Screen Sharing (port 5900)
@@ -41,7 +39,7 @@ jobs:
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_LEGACY_PASS"
 
-          # S'assurer que le service Screen Sharing est chargé
+          # Charger le service Screen Sharing
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
 
           echo "VNC_USER=$VNC_USER" >> "$GITHUB_ENV"
@@ -51,9 +49,12 @@ jobs:
       - name: Install Tailscale (Headless CLI)
         run: |
           brew install tailscale
+          TAILSCALED_BIN="$(command -v tailscaled || echo "$(brew --prefix)/bin/tailscaled")"
+          TAILSCALE_BIN="$(command -v tailscale || echo "$(brew --prefix)/bin/tailscale")"
+          echo "TAILSCALE_BIN=$TAILSCALE_BIN" >> "$GITHUB_ENV"
+
           sudo mkdir -p /var/lib/tailscale
-          # Lance tailscaled en mode utun (évite les popups d'autorisation GUI macOS)
-          sudo nohup tailscaled \
+          sudo nohup "$TAILSCALED_BIN" \
             --tun=utun \
             --statedir=/var/lib/tailscale \
             --socket=/var/run/tailscaled.sock > /tmp/tailscaled.log 2>&1 &
@@ -61,13 +62,13 @@ jobs:
 
       - name: Establish Tailscale Connection
         run: |
-          sudo tailscale --socket=/var/run/tailscaled.sock up \
+          sudo "$TAILSCALE_BIN" --socket=/var/run/tailscaled.sock up \
             --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" \
-            --hostname="gh-macos-${{ github.run_id }}"
+            --hostname="gh-macos26-${{ github.run_id }}"
 
           TS_IP=""
           for i in $(seq 1 10); do
-            TS_IP=$(sudo tailscale --socket=/var/run/tailscaled.sock ip -4 2>/dev/null || true)
+            TS_IP=$(sudo "$TAILSCALE_BIN" --socket=/var/run/tailscaled.sock ip -4 2>/dev/null || true)
             if [ -n "$TS_IP" ]; then
               break
             fi
@@ -94,12 +95,12 @@ jobs:
       - name: Maintain Connection
         run: |
           echo ""
-          echo "=== VNC ACCESS (macOS Intel) ==="
+          echo "=== VNC ACCESS (macOS 26 Apple Silicon) ==="
           echo "Address:        ${TAILSCALE_IP}:5900"
           echo "VNC Password:   ${VNC_LEGACY_PASS}"
           echo "macOS User:     runner (ou ${VNC_USER})"
           echo "macOS Password: ${VNC_PASS}"
-          echo "================================"
+          echo "==========================================="
           echo ""
           while true; do
             echo "[$(date)] VNC Active - Annule le workflow dans GitHub pour couper"
